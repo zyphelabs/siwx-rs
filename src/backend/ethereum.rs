@@ -3,7 +3,10 @@ use crate::{
     SiwxResult,
 };
 use alloy::primitives::{keccak256, Address, Signature as AlloySignature};
-use alloy::{providers::ProviderBuilder, sol};
+use alloy::{
+    providers::{Provider, ProviderBuilder},
+    sol,
+};
 use async_trait::async_trait;
 use std::str::FromStr;
 
@@ -46,6 +49,10 @@ impl SignatureVerifierBackend for EthereumSecp256k1Verifier {
 
     fn supported_chain(&self) -> Chain {
         Chain::Ethereum
+    }
+
+    fn supports_chain(&self, chain: Chain) -> bool {
+        chain.is_evm()
     }
 
     fn supported_signature_types(&self) -> Vec<SignatureType> {
@@ -105,6 +112,15 @@ impl EthereumSecp256k1Verifier {
         let provider = ProviderBuilder::new().connect(rpc_url).await.map_err(|e| {
             SiwxError::VerificationFailed(format!("Failed to connect provider: {e}"))
         })?;
+        let provider_chain_id = provider.get_chain_id().await.map_err(|e| {
+            SiwxError::VerificationFailed(format!("Failed to query provider chain ID: {e}"))
+        })?;
+        if provider_chain_id != message.chain_id {
+            return Err(SiwxError::VerificationFailed(format!(
+                "Ethereum RPC chain ID {provider_chain_id} does not match message chain ID {}",
+                message.chain_id
+            )));
+        }
 
         // Compute EIP-191 hash of the message
         let msg = message.message_to_sign()?;
@@ -144,7 +160,7 @@ mod tests {
     use super::*;
     use crate::verifier::SignatureVerifier;
     use alloy::signers::{local::PrivateKeySigner, Signer};
-    use k256::{elliptic_curve::sec1::ToEncodedPoint, SecretKey};
+    use k256::{elliptic_curve::sec1::ToSec1Point, SecretKey};
     use std::env;
 
     #[allow(dead_code)]
@@ -152,7 +168,7 @@ mod tests {
         let bytes = hex::decode(priv_hex.trim_start_matches("0x")).unwrap();
         let secret_key = SecretKey::from_slice(&bytes).unwrap();
         let public_key = secret_key.public_key();
-        let encoded = public_key.to_encoded_point(false); // uncompressed
+        let encoded = public_key.to_sec1_point(false); // uncompressed
         let bytes = encoded.as_bytes();
         format!("0x{}", hex::encode(bytes))
     }
@@ -178,9 +194,8 @@ mod tests {
         let sig_hex = format!("0x{}", hex::encode(sig.as_bytes()));
         let signature = crate::Signature::ethereum_autodetect(sig_hex);
 
-        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
-            EthereumSecp256k1Verifier::new(Some(test_provider_url())),
-        ));
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
         let result = verifier.verify(&message, &signature).await.unwrap();
         assert!(result);
     }
@@ -234,11 +249,35 @@ mod tests {
         let sig_hex = format!("0x{}", hex::encode(sig.as_bytes()));
         let signature = crate::Signature::eip191(sig_hex);
 
-        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
-            EthereumSecp256k1Verifier::new(Some(test_provider_url())),
-        ));
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
         let result = verifier.verify(&message, &signature).await.unwrap();
         assert!(result);
+    }
+
+    #[tokio::test]
+    async fn test_eip191_verify_on_polygon() {
+        let priv_key = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+        let signer: PrivateKeySigner = priv_key.parse().unwrap();
+        let addr = format!("0x{:x}", signer.address());
+        let chain = Chain::from(alloy_chains::NamedChain::Polygon);
+        let message = crate::SiwxMessage::new_with_chain(
+            "example.com",
+            &addr,
+            "https://example.com/login",
+            "1",
+            "2024-01-01T00:00:00Z",
+            "nonce123",
+            chain,
+        );
+
+        let msg_to_sign = message.message_to_sign().unwrap();
+        let sig = signer.sign_message(msg_to_sign.as_bytes()).await.unwrap();
+        let signature = crate::Signature::eip191(format!("0x{}", hex::encode(sig.as_bytes())));
+        let verifier = SignatureVerifier::new(chain)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
+
+        assert!(verifier.verify(&message, &signature).await.unwrap());
     }
 
     #[tokio::test]
@@ -264,9 +303,8 @@ mod tests {
         let sig_hex = format!("0x{}", hex::encode(sig.as_bytes()));
         let signature = crate::Signature::eip191(sig_hex);
 
-        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
-            EthereumSecp256k1Verifier::new(Some(test_provider_url())),
-        ));
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
         let result = verifier.verify(&message, &signature).await.unwrap();
         assert!(!result);
     }
@@ -293,9 +331,8 @@ mod tests {
         let sig_hex = format!("0x{}", hex::encode(sig.as_bytes()));
         let signature = crate::Signature::eip191(sig_hex);
 
-        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
-            EthereumSecp256k1Verifier::new(Some(test_provider_url())),
-        ));
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
         let result = verifier.verify(&message, &signature).await.unwrap();
         assert!(result);
     }
@@ -323,9 +360,8 @@ mod tests {
         let sig_hex = format!("0x{}", hex::encode(sig.as_bytes()));
         let signature = crate::Signature::eip191(sig_hex);
 
-        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
-            EthereumSecp256k1Verifier::new(Some(test_provider_url())),
-        ));
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
         // Should still verify true because verification is address-based
         let result = verifier.verify(&message, &signature).await.unwrap();
         assert!(result);

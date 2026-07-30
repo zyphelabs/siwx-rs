@@ -139,6 +139,12 @@ impl SiwxMessage {
             ));
         }
 
+        if self.chain_id == 0 {
+            return Err(SiwxError::InvalidMessageFormat(
+                "Chain ID must be a positive integer".into(),
+            ));
+        }
+
         // Validate address format based on chain
         let chain = self.detect_chain();
         self.validate_address(&chain)?;
@@ -183,11 +189,10 @@ impl SiwxMessage {
     /// Detect the chain from the chain_id
     pub fn detect_chain(&self) -> Chain {
         match self.chain_id {
-            1 => Chain::Ethereum,
-            11155111 => Chain::EthereumTestnet, // Sepolia
-            101 => Chain::Solana,
-            102 => Chain::SolanaTestnet,
-            _ => Chain::Ethereum, // Default fallback
+            // The legacy Solana identifiers overlap valid EIP-155 IDs, so the
+            // address family disambiguates them.
+            101 | 102 if self.address.starts_with("0x") => Chain::evm(self.chain_id),
+            id => Chain::from_chain_id(id),
         }
     }
 
@@ -196,9 +201,10 @@ impl SiwxMessage {
         self.validate()?;
         let chain = self.detect_chain();
 
-        match chain {
-            Chain::Ethereum | Chain::EthereumTestnet => self.to_ethereum_format(),
-            Chain::Solana | Chain::SolanaTestnet => self.to_solana_format(),
+        if chain.is_evm() {
+            self.to_ethereum_format()
+        } else {
+            self.to_solana_format()
         }
     }
 
@@ -498,9 +504,15 @@ impl FromStr for SiwxMessage {
         let uri = parse_prefixed("URI: ");
         let version = parse_prefixed("Version: ");
         let chain_id = if let Some(cid_str) = parse_prefixed("Chain ID: ") {
-            Some(cid_str.parse::<u64>().map_err(|_| {
+            let chain_id = cid_str.parse::<u64>().map_err(|_| {
                 SiwxError::InvalidMessageFormat("Chain ID must be a positive integer".into())
-            })?)
+            })?;
+            if chain_id == 0 {
+                return Err(SiwxError::InvalidMessageFormat(
+                    "Chain ID must be a positive integer".into(),
+                ));
+            }
+            Some(chain_id)
         } else {
             None
         };
@@ -539,11 +551,16 @@ impl FromStr for SiwxMessage {
         let issued_at =
             issued_at.ok_or_else(|| SiwxError::InvalidMessageFormat("Missing Issued At".into()))?;
 
-        // Optionally, ensure header chain label broadly matches chain_id family (best-effort)
+        // Chain IDs 101 and 102 overlap between SIWX's legacy Solana IDs and
+        // EIP-155, so the address syntax disambiguates those two values.
+        let parsed_chain = match chain_id {
+            101 | 102 if address.starts_with("0x") => Chain::evm(chain_id),
+            id => Chain::from_chain_id(id),
+        };
         let header_ok = match chain_label.as_str() {
-            "Ethereum" => matches!(chain_id, 1 | 11155111),
-            "Solana" => matches!(chain_id, 101 | 102),
-            _ => true,
+            "Ethereum" => parsed_chain.is_evm(),
+            "Solana" => parsed_chain.is_solana(),
+            _ => false,
         };
         if !header_ok {
             return Err(SiwxError::InvalidMessageFormat(
@@ -715,5 +732,41 @@ mod tests {
         assert_eq!(parsed.domain, message.domain);
         assert_eq!(parsed.address, message.address);
         assert_eq!(parsed.chain_id, message.chain_id);
+    }
+
+    #[test]
+    fn test_parse_plaintext_evm_chain() {
+        let message = SiwxMessage::new_with_chain(
+            "example.com",
+            "0x1234567890123456789012345678901234567890",
+            "https://example.com/login",
+            "1",
+            "2024-01-01T00:00:00Z",
+            "nonce123",
+            Chain::evm(137),
+        );
+
+        let text = message.message_to_sign().unwrap();
+        assert!(text.contains("Ethereum account:"));
+        assert!(text.contains("Chain ID: 137"));
+
+        let parsed: SiwxMessage = text.parse().unwrap();
+        assert_eq!(parsed.detect_chain(), Chain::Evm(137));
+    }
+
+    #[test]
+    fn test_evm_chain_disambiguates_legacy_solana_id() {
+        let message = SiwxMessage::new_with_chain(
+            "example.com",
+            "0x1234567890123456789012345678901234567890",
+            "https://example.com/login",
+            "1",
+            "2024-01-01T00:00:00Z",
+            "nonce123",
+            Chain::Evm(101),
+        );
+
+        assert_eq!(message.detect_chain(), Chain::Evm(101));
+        assert!(message.message_to_sign().is_ok());
     }
 }

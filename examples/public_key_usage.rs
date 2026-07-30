@@ -79,10 +79,11 @@ async fn main() -> SiwxResult<()> {
         let signature = Signature::eip191(
             "0x1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890",
         );
-        let verifier = SignatureVerifier::new(Chain::Ethereum)
-            .with_backend(Box::new(siwx_rs::backend::ethereum::EthereumSecp256k1Verifier::new(
+        let verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
+            siwx_rs::backend::ethereum::EthereumSecp256k1Verifier::new(
                 std::env::var("ETHEREUM_RPC_URL").ok(),
-            )));
+            ),
+        ));
         let result = verifier.verify(&message, &signature).await;
         println!("   Verification result: {:?}", result);
         println!();

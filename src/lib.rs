@@ -1,11 +1,11 @@
 //! Sign-In with X (SIWX) - Multi-chain authentication library
 //!
 //! This library provides a unified interface for blockchain authentication
-//! supporting Ethereum and Solana chains, following the EIP-4361 standard.
+//! supporting EVM-compatible networks and Solana, following the EIP-4361 standard.
 //!
 //! ## Features
 //!
-//! - **Multi-chain support**: Ethereum and Solana
+//! - **Multi-chain support**: EVM-compatible networks and Solana
 //! - **EIP-4361 compliance**: Standard message format for authentication
 //! - **Smart contract wallet support**: Designed for EOA and contract wallets
 //! - **Backend agnostic**: Use any blockchain library (ethers-rs, alloy-rs, etc.)
@@ -43,6 +43,8 @@ pub mod signature;
 pub mod utils;
 pub mod verifier;
 
+#[cfg(feature = "ethereum")]
+pub use alloy_chains::{Chain as EvmChain, NamedChain as NamedEvmChain};
 pub use chain::Chain;
 pub use error::{SiwxError, SiwxResult};
 pub use message::SiwxMessage;
@@ -61,12 +63,12 @@ pub use verifier::SignatureVerifier;
 
 /// Re-export commonly used types
 pub mod prelude {
-    #[cfg(feature = "ethereum")]
-    pub use super::EthereumPublicKey;
     #[cfg(feature = "solana")]
     pub use super::SolanaPublicKey;
     pub use super::{
         Chain, PublicKey, PublicKeyEnum, PublicKeyFactory, Signature, SignatureType,
         SignatureVerifier, SiwxError, SiwxMessage, SiwxResult,
     };
+    #[cfg(feature = "ethereum")]
+    pub use super::{EthereumPublicKey, EvmChain, NamedEvmChain};
 }

@@ -11,6 +11,13 @@ pub trait SignatureVerifierBackend: Send + Sync {
     /// Get the chain this backend supports
     fn supported_chain(&self) -> Chain;
 
+    /// Check whether this backend supports a specific network.
+    ///
+    /// Backends that support a whole chain family can override this method.
+    fn supports_chain(&self, chain: Chain) -> bool {
+        self.supported_chain() == chain
+    }
+
     /// Get the signature types this backend supports
     fn supported_signature_types(&self) -> Vec<SignatureType>;
 }
@@ -42,6 +49,16 @@ impl SignatureVerifier {
         message.validate()?;
         signature.validate_format()?;
 
+        let message_chain = message.detect_chain();
+        if message_chain.chain_id() != self.chain.chain_id()
+            || !message_chain.same_family(self.chain)
+        {
+            return Err(SiwxError::VerificationFailed(format!(
+                "Message chain {} does not match verifier chain {}",
+                message_chain, self.chain
+            )));
+        }
+
         // Check if message has expired
         if message.is_expired()? {
             return Err(SiwxError::MessageExpired);
@@ -57,7 +74,7 @@ impl SignatureVerifier {
         // Try each backend until one validates successfully
         let mut found_applicable_backend = false;
         for backend in &self.backends {
-            if backend.supported_chain() == self.chain
+            if backend.supports_chain(self.chain)
                 && backend
                     .supported_signature_types()
                     .contains(&signature.signature_type)
@@ -119,7 +136,9 @@ mod tests {
     use crate::backend::ethereum::EthereumSecp256k1Verifier;
     #[cfg(feature = "solana")]
     use crate::backend::solana::SolanaEd25519Verifier;
+    #[cfg(feature = "ethereum")]
     use crate::utils::generate_mock_hex_string;
+    #[cfg(feature = "ethereum")]
     use crate::SiwxMessage;
 
     #[tokio::test]
@@ -168,6 +187,7 @@ mod tests {
         {
             let eth_backend = EthereumSecp256k1Verifier::new(None);
             assert_eq!(eth_backend.supported_chain(), Chain::Ethereum);
+            assert!(eth_backend.supports_chain(Chain::Evm(137)));
             assert!(eth_backend
                 .supported_signature_types()
                 .contains(&SignatureType::Eip191));
@@ -200,5 +220,25 @@ mod tests {
         let signature = Signature::eip191(generate_mock_hex_string(65, 0x00, true));
         // This should not panic
         let _result = verifier.verify(&message, &signature).await;
+    }
+
+    #[cfg(feature = "ethereum")]
+    #[tokio::test]
+    async fn test_verifier_rejects_mismatched_evm_chain() {
+        let verifier = SignatureVerifier::new(Chain::Ethereum)
+            .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
+        let message = SiwxMessage::new_with_chain(
+            "example.com",
+            "0x1234567890123456789012345678901234567890",
+            "https://example.com/login",
+            "1",
+            "2024-01-01T00:00:00Z",
+            "nonce123",
+            Chain::Evm(137),
+        );
+        let signature = Signature::eip191(generate_mock_hex_string(65, 0x00, true));
+
+        let error = verifier.verify(&message, &signature).await.unwrap_err();
+        assert!(error.to_string().contains("does not match verifier chain"));
     }
 }

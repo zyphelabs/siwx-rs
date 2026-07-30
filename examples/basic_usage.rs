@@ -39,6 +39,7 @@ async fn main() -> SiwxResult<()> {
 
     // Example 3: Signature verification setup
     println!("3. Signature Verification Setup:");
+    #[cfg(feature = "ethereum")]
     let eth_verifier = SignatureVerifier::new(Chain::Ethereum).with_backend(Box::new(
         siwx_rs::backend::ethereum::EthereumSecp256k1Verifier::new(
             std::env::var("ETHEREUM_RPC_URL").ok(),
@@ -48,6 +49,7 @@ async fn main() -> SiwxResult<()> {
     let sol_verifier = SignatureVerifier::new(Chain::Solana)
         .with_backend(Box::new(siwx_rs::backend::solana::SolanaEd25519Verifier));
 
+    #[cfg(feature = "ethereum")]
     println!(
         "Ethereum verifier created with {} backends",
         eth_verifier.backend_count()
