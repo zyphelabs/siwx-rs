@@ -23,9 +23,10 @@ pub enum SignatureType {
 impl SignatureType {
     /// Get the signature type for a given chain
     pub fn for_chain(chain: Chain) -> Self {
-        match chain {
-            Chain::Ethereum | Chain::EthereumTestnet => SignatureType::Eip191,
-            Chain::Solana | Chain::SolanaTestnet => SignatureType::Ed25519,
+        if chain.is_evm() {
+            SignatureType::Eip191
+        } else {
+            SignatureType::Ed25519
         }
     }
 
@@ -157,7 +158,7 @@ impl Signature {
             ));
         }
         let hex_part = &self.signature[2..];
-        if hex_part.is_empty() || hex_part.len() % 2 != 0 {
+        if hex_part.is_empty() || !hex_part.len().is_multiple_of(2) {
             return Err(SiwxError::InvalidSignature(
                 "Ethereum signature hex must be non-empty and even length".into(),
             ));

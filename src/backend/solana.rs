@@ -25,6 +25,10 @@ impl SignatureVerifierBackend for SolanaEd25519Verifier {
         Chain::Solana
     }
 
+    fn supports_chain(&self, chain: Chain) -> bool {
+        chain.is_solana()
+    }
+
     fn supported_signature_types(&self) -> Vec<SignatureType> {
         vec![SignatureType::Ed25519]
     }
@@ -133,12 +137,9 @@ mod tests {
     use super::SolanaEd25519Verifier;
     use crate::verifier::SignatureVerifier;
     use crate::{prelude::*, PublicKeyFactory, Signature as SiwxSignature};
-    use ed25519::signature::Signer;
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer, SigningKey};
     use serde_json::json;
     use solana_sdk::pubkey::Pubkey;
-    #[allow(deprecated)]
-    use solana_sdk::system_program;
 
     fn now_rfc3339() -> String {
         chrono::Utc::now().to_rfc3339()
@@ -202,7 +203,7 @@ mod tests {
         let authority_b58 = b58_encode(authority_vk.to_bytes());
 
         // Program id and seeds used to derive PDA
-        let program_id = system_program::id();
+        let program_id = Pubkey::default();
         let seed1 = b"siwx".to_vec();
         let seed2 = vec![1u8, 2, 3, 4, 5];
         let seed1_b58 = b58_encode(&seed1);
@@ -325,7 +326,7 @@ mod tests {
     async fn test_solana_pda_verify_failure_wrong_seeds() {
         let authority = signing_key_from_tag(20);
         let auth_b58 = b58_encode(authority.verifying_key().to_bytes());
-        let program_id = system_program::id();
+        let program_id = Pubkey::default();
 
         // Real PDA is derived from seeds ["siwx", [1,2,3]]
         let (real_pda, _bump) = Pubkey::find_program_address(&[b"siwx", &[1, 2, 3]], &program_id);
@@ -367,7 +368,7 @@ mod tests {
     async fn test_solana_pda_verify_failure_wrong_program_id() {
         let authority = signing_key_from_tag(21);
         let auth_b58 = b58_encode(authority.verifying_key().to_bytes());
-        let program_id = system_program::id();
+        let program_id = Pubkey::default();
 
         // Real PDA
         let (real_pda, _bump) = Pubkey::find_program_address(&[b"siwx"], &program_id);
@@ -410,7 +411,7 @@ mod tests {
         // Authority referenced in signature metadata
         let authority = signing_key_from_tag(22);
         let auth_b58 = b58_encode(authority.verifying_key().to_bytes());
-        let program_id = system_program::id();
+        let program_id = Pubkey::default();
         let (real_pda, _bump) = Pubkey::find_program_address(&[b"siwx"], &program_id);
         let account_b58 = real_pda.to_string();
 
@@ -449,7 +450,7 @@ mod tests {
     async fn test_solana_pda_verify_failure_missing_metadata() {
         let authority = signing_key_from_tag(24);
         let auth_b58 = b58_encode(authority.verifying_key().to_bytes());
-        let program_id = system_program::id();
+        let program_id = Pubkey::default();
         let (real_pda, _bump) = Pubkey::find_program_address(&[b"siwx"], &program_id);
         let account_b58 = real_pda.to_string();
 

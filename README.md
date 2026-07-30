@@ -4,7 +4,7 @@ A Rust library for implementing Sign-In with X (SIWX) authentication across mult
 
 ## Features
 
-- **Multi-chain support**: Ethereum and Solana (extensible to other chains)
+- **Multi-chain support**: EVM-compatible networks and Solana
 - **EIP-4361 compliance**: Standard message format for authentication
 - **Smart contract wallet support**: Designed for EOA and contract wallets
 - **Backend agnostic**: Use any blockchain library (ethers-rs, alloy-rs, etc.)
@@ -16,10 +16,12 @@ A Rust library for implementing Sign-In with X (SIWX) authentication across mult
 
 ## Supported Chains
 
-- **Ethereum** (Mainnet & Testnets) [enabled by default; no action required]
+- **EVM-compatible networks** (Ethereum, Polygon, Base, Arbitrum, and other
+  EIP-155 chains) [enabled by default; no action required]
   - EIP-191 personal_sign signatures
   - EIP-1271 smart contract signatures
   - secp256k1 cryptography
+  - Named-chain lookup through Alloy's `alloy-chains` registry
 - **Solana** (Mainnet & Testnets) [requires enabling the `solana` feature]
   - Ed25519 signatures
   - Base58 encoding
@@ -30,13 +32,15 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-siwx-rs = { version = "0.1.0", features = ["full"] }
+siwx-rs = { version = "0.2.2", features = ["full"] }
 ```
+
+The current dependency set requires Rust 1.94.1 or newer.
 
 ### Feature Flags
 
 - `default`: Core + Ethereum (enabled by default)
-- `ethereum`: Ethereum-specific dependencies (Alloy meta crate). Enabled by default.
+- `ethereum`: EVM-specific dependencies (Alloy and `alloy-chains`). Enabled by default.
 - `solana`: Solana-specific dependencies (solana-sdk, bs58, ed25519-dalek)
 - `full`: All features enabled (Ethereum + Solana)
 
@@ -143,6 +147,34 @@ let addr_key = PublicKeyFactory::for_chain(
     Chain::Ethereum,
 )?;
 ```
+
+### Other EVM-compatible chains
+
+Use Alloy's recognized `NamedEvmChain` enum when a network is registered, or
+`Chain::evm` with any positive EIP-155 chain ID for a custom network:
+
+```rust
+use siwx_rs::prelude::*;
+
+let polygon = Chain::from(NamedEvmChain::Polygon);
+let custom_rollup = Chain::evm(12_345);
+
+let message = SiwxMessage::new_with_chain(
+    "example.com",
+    "0x1234567890123456789012345678901234567890",
+    "https://example.com/login",
+    "1",
+    chrono::Utc::now().to_rfc3339(),
+    SiwxMessage::generate_nonce(),
+    polygon,
+);
+
+let verifier = SignatureVerifier::new(polygon)
+    .with_backend(Box::new(EthereumSecp256k1Verifier::new(None)));
+```
+
+EIP-191 verification is local and needs no RPC. EIP-1271 requires an RPC URL
+whose provider reports the same chain ID as the signed message.
 
 ### Solana Example
 
@@ -462,6 +494,7 @@ let ok = verifier.verify(&message, &signature).await?;
 - RPC URL
   - Pass an optional RPC URL to `new(...)`. Use `Some(url)` to set a provider; use `None` if you don't need RPC (EIP-191 only).
   - There is no built-in environment-variable fallback; you can pass `std::env::var("ETHEREUM_RPC_URL").ok()` yourself.
+  - For EIP-1271, the provider chain ID must exactly match the message and verifier chain ID.
 
 Construct the verifier (feature `ethereum` must be enabled):
 

@@ -428,30 +428,29 @@ impl PublicKeyEnum {
 
     /// Create a public key from string based on chain
     pub fn from_string(key: impl Into<String>, chain: Chain) -> SiwxResult<Self> {
-        match chain {
-            Chain::Ethereum | Chain::EthereumTestnet => {
-                #[cfg(feature = "ethereum")]
-                {
-                    Self::ethereum(key)
-                }
-                #[cfg(not(feature = "ethereum"))]
-                {
-                    Err(SiwxError::InvalidPublicKey(
-                        "Ethereum feature not enabled".into(),
-                    ))
-                }
+        if chain.is_evm() {
+            #[cfg(feature = "ethereum")]
+            {
+                Self::ethereum(key)
             }
-            Chain::Solana | Chain::SolanaTestnet => {
-                #[cfg(feature = "solana")]
-                {
-                    Ok(Self::solana(key))
-                }
-                #[cfg(not(feature = "solana"))]
-                {
-                    Err(SiwxError::InvalidPublicKey(
-                        "Solana feature not enabled".into(),
-                    ))
-                }
+            #[cfg(not(feature = "ethereum"))]
+            {
+                let _ = key;
+                Err(SiwxError::InvalidPublicKey(
+                    "Ethereum feature not enabled".into(),
+                ))
+            }
+        } else {
+            #[cfg(feature = "solana")]
+            {
+                Ok(Self::solana(key))
+            }
+            #[cfg(not(feature = "solana"))]
+            {
+                let _ = key;
+                Err(SiwxError::InvalidPublicKey(
+                    "Solana feature not enabled".into(),
+                ))
             }
         }
     }
@@ -695,13 +694,18 @@ impl PublicKeyFactory {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(feature = "ethereum", feature = "solana"))]
+    use super::PublicKey;
+    #[cfg(feature = "solana")]
+    use super::PublicKeyEnum;
+    #[cfg(all(feature = "ethereum", feature = "solana"))]
+    use super::PublicKeyFactory;
     #[cfg(all(feature = "ethereum", feature = "solana"))]
     use super::{Chain, EthereumAddress, EthereumPublicKey, SolanaPublicKey};
     #[cfg(all(feature = "ethereum", not(feature = "solana")))]
     use super::{Chain, EthereumPublicKey};
     #[cfg(all(not(feature = "ethereum"), feature = "solana"))]
     use super::{Chain, SolanaPublicKey};
-    use super::{PublicKey, PublicKeyEnum, PublicKeyFactory};
 
     #[cfg(feature = "ethereum")]
     #[test]
